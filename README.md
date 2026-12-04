@@ -28,7 +28,7 @@ That's it. Editors add videos like images, and pick another poster frame with **
 
 - [Template examples](#template-examples) and [filedata keys](#filedata-keys)
 - [Troubleshooting](#troubleshooting)
-- [Upgrading from 0.9.x](#upgrading-from-09x) and [uninstall](#uninstall)
+- [Uninstall](#uninstall)
 - For developers (adding videos from code, hooks, server limits): [API.md](API.md)
 
 ## Template examples
@@ -101,10 +101,6 @@ Video path on disk: `$img->pagefiles->path . $img->filedata('video')`
 **The video plays in the admin but not on the website.** Videos are stored as uploaded, not converted. HEVC (H.265, the iPhone default) plays mainly in Safari: use mp4 with H.264. Also check that the `type` attribute matches the file (`ogv` is `video/ogg`).
 
 **"Video uploads are off …" or "Video uploads and editing are off …"** A ProcessWire update changed something the module relies on. Images and the website keep working. Update the module, or report the message and your ProcessWire version.
-
-## Upgrading from 0.9.x
-
-Replace the `MediaFiles` folder and go to **Modules → Refresh**. Existing videos keep working, and your template code doesn't need to change: 1.0 writes the same filedata keys (details in [API.md](API.md#upgrading-from-09x)).
 
 ## Uninstall
 
