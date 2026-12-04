@@ -12,7 +12,8 @@ The module adds only what videos need: a player in the edit panel and a way to c
 
 ```php
 <?php foreach($page->gallery as $img):
-	if($video = $img->filedata('video')): ?>
+	$video = $img->filedata('video');
+	if($video): ?>
 		<video controls playsinline poster="<?= $img->url ?>" src="<?= $img->pagefiles->url . rawurlencode($video) ?>"></video>
 	<?php else: ?>
 		<img src="<?= $img->url ?>" alt="<?= $sanitizer->entities($img->description) ?>">
@@ -23,7 +24,7 @@ endforeach; ?>
 That's it. Editors add videos like images, and pick another poster frame with **Set current frame as poster**.
 
 > [!NOTE]
-> **Why `$img->filedata('video')` and not `$img->video`?** `filedata()` is core ProcessWire. A `$img->video` property would come from the module and disappear when it is uninstalled, so your templates would break.
+> **Why `$img->filedata('video')` and not `$img->video`?** `filedata()` is core ProcessWire. A `$img->video` property would come from the module and disappear when it is uninstalled, so your templates would break. `$img->pagefiles->url` is core too: the URL of the page's files folder, where the video is.
 
 ---
 
