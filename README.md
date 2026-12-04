@@ -12,9 +12,8 @@ The module adds only what videos need: a player in the edit panel and a way to c
 
 ```php
 <?php foreach($page->gallery as $img):
-	$video = $img->filedata('video');
-	if($video): ?>
-		<video controls playsinline poster="<?= $img->url ?>" src="<?= $img->pagefiles->url . rawurlencode($video) ?>"></video>
+	if($img->filedata('video')): ?>
+		<video controls playsinline poster="<?= $img->url ?>" src="<?= $img->pagefiles->url . rawurlencode($img->filedata('video')) ?>"></video>
 	<?php else: ?>
 		<img src="<?= $img->url ?>" alt="<?= $sanitizer->entities($img->description) ?>">
 	<?php endif;
