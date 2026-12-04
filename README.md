@@ -26,28 +26,10 @@ That's it. Editors add videos like images, and pick another poster frame with **
 
 **Everything below is reference.** Read it when you need it:
 
-- [Video formats](#video-formats): which files play in every browser
-- [Field settings](#field-settings): webm and ogv, videos-only fields, image limits, video size
 - [Template examples](#template-examples) and [filedata keys](#filedata-keys)
 - [Troubleshooting](#troubleshooting)
 - [Upgrading from 0.9.x](#upgrading-from-09x) and [uninstall](#uninstall)
 - For developers (adding videos from code, hooks, server limits): [API.md](API.md)
-
-## Video formats
-
-Videos are stored as uploaded, not converted or compressed, so the file has to play in your visitors' browsers.
-
-- **Use mp4 with H.264 video (and AAC audio).** It plays in every current browser.
-- **HEVC (H.265) plays only in some browsers**, mainly Safari. iPhones record HEVC by default ("High Efficiency"). In Chrome and Firefox, these videos may not play on the website, and the admin can't take a poster frame from them (the poster stays grey). Export them as H.264, or set the iPhone to **Settings → Camera → Formats → Most Compatible**.
-- **`.mov` files are not accepted.** Export or convert them to mp4.
-- Compress videos for the web before uploading (e.g. with HandBrake). Phone and camera files are often much larger than needed.
-
-## Field settings
-
-- **Extensions:** `mp4`, `webm` and `ogv` are supported.
-- **Videos-only fields:** posters uploaded in the admin are always jpg. If the field doesn't list jpg (e.g. just `mp4`), the module accepts jpg there for posters only.
-- **Image limits** (min/max dimensions, megapixels) apply to posters too. Frames are scaled to fit.
-- **Video size:** the largest video accepted is PHP's `post_max_size`, or the field's **Max file size** if that is lower. To accept larger videos, raise the server limits (see [API.md](API.md#video-size-limit)).
 
 ## Template examples
 
@@ -112,25 +94,13 @@ Video path on disk: `$img->pagefiles->path . $img->filedata('video')`
 
 ## Troubleshooting
 
-**The poster stays grey after uploading.** The browser couldn't read the video, usually an HEVC (H.265) video in Chrome or Firefox. The video is saved anyway. Open the page in Safari and use **Set current frame as poster**, or re-export the video as H.264 (see [Video formats](#video-formats)).
+**"Invalid image" when uploading a video.** Check that the module is installed and that the field's **Valid file extensions** include `mp4`, `webm` or `ogv`.
 
-**The video plays in the admin but not on the website.** Check the format first: HEVC plays mainly in Safari. Then check your template: the URL must be built from `filedata('video')`, and the `type` attribute must match the file (`ogv` is `video/ogg`).
+**"The video is larger than the server allows (…)"** The limit is PHP's `post_max_size`, or the field's **Max file size** if that is lower. To accept larger videos, raise the server limits (see [API.md](API.md#video-size-limit)).
 
-**"The video is larger than the server allows (…)"** The limit is PHP's `post_max_size`, or the field's **Max file size** if that is lower. Raise the server limits (see [API.md](API.md#video-size-limit)) or compress the video.
+**The video plays in the admin but not on the website.** Videos are stored as uploaded, not converted. HEVC (H.265, the iPhone default) plays mainly in Safari: use mp4 with H.264. Also check that the `type` attribute matches the file (`ogv` is `video/ogg`).
 
-**"Invalid image" when uploading a video.** The module isn't handling this field. Check that the module is installed and that the field's **Valid file extensions** include the video's extension (`mp4`, `webm` or `ogv`). Also look for a "video uploads are off" message on the page (see below).
-
-**"Poster image not found, please save the page and try again."** The page changed in another tab or session, or its unsaved uploads were cleared. Save the page and upload the video again.
-
-**"Invalid request (CSRF), please reload the page."** The session expired. Reload the page and upload again.
-
-**"… this field accepts jpg only as video poster."** The field allows videos but not jpg images. The module accepts jpg there only for video posters. Add `jpg` to the field's valid extensions if editors should upload jpg images too.
-
-**"The video was not uploaded. If a grey image was added for it, remove it before saving."** The video's poster didn't appear after the upload. Remove the grey image, if there is one, and try again. If it keeps happening, open the browser console: details start with `MediaFiles:`.
-
-**"Video uploads are off for this field …" or "Video uploads and editing are off …"** Something the module relies on in ProcessWire's image field works differently, usually after a ProcessWire update. Images work as usual, and videos already on the website are not affected. Update the module, or report the message and your ProcessWire version.
-
-**Video files left on disk.** Deleting a video item and saving the page deletes its video file. Videos uploaded but never linked to a saved poster (e.g. when the page wasn't saved) are removed automatically, 10 minutes or more after the upload, the next time the page is edited.
+**"Video uploads are off …" or "Video uploads and editing are off …"** A ProcessWire update changed something the module relies on. Images and the website keep working. Update the module, or report the message and your ProcessWire version.
 
 ## Upgrading from 0.9.x
 
