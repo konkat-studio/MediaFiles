@@ -1,6 +1,6 @@
 # MediaFiles
 
-Videos in ProcessWire image fields, next to images and in any order. No new field type: each video is stored as a poster image, with the video file next to it.
+Videos in ProcessWire image fields, next to images and in any order. No new field type: each video is stored as a poster image, with the video file next to it. The poster is created from the video's first frame, and editors can choose another frame later.
 
 ## Quick start
 
@@ -18,7 +18,7 @@ Videos in ProcessWire image fields, next to images and in any order. No new fiel
 endforeach; ?>
 ```
 
-That's it. Editors add videos like images. The poster is taken from the video's first frame, and **Set current frame as poster** picks another one.
+That's it. Editors add videos like images, and pick another poster frame with **Set current frame as poster**.
 
 ---
 
