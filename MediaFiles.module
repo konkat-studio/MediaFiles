@@ -1,0 +1,593 @@
+<?php namespace ProcessWire;
+
+/**
+ * MediaFiles: lets image fields hold videos.
+ *
+ * A video is stored as a normal poster image in the field plus the video file next to it in the
+ * page's files directory. The link lives only in the poster's filedata('video'), set by the server
+ * when the video is uploaded. Uninstalling the module leaves the posters as normal images.
+ *
+ * Setup: add mp4, webm and/or ogv to an image field's "Valid file extensions".
+ */
+class MediaFiles extends WireData implements Module {
+
+	const posterMarker = '_video-poster';
+	const cacheName = 'MediaFiles.uploads';   // page id => [video basename => timestamp], videos written by this module
+	const orphanGrace = 600;                 // seconds before an unreferenced module upload may be removed
+
+	/** @var string[] filedata keys that link a poster to its video */
+	protected $videoKeys = array('video', 'videoFilename', 'videoBasename', 'videoExt', 'videoFilesize', 'videoFilesizeStr');
+
+	/** @var string[] Video types this module can handle */
+	protected $videoTypes = array('mp4' => 'video/mp4', 'webm' => 'video/webm', 'ogv' => 'video/ogg');
+
+	/** @var string[] Core methods the module hooks or calls (checked before the admin shows video features) */
+	protected $coreMethods = array(
+		'InputfieldImage::___renderItem', 'InputfieldFile::___fileAdded', 'InputfieldFile::___processInputAddFile',
+		'InputfieldFile::___processInputFile', 'InputfieldFile::___processInputDeleteFile', 'InputfieldFile::___processInput',
+		'Pagefiles::___delete', 'Pagefile::replaceFile', 'ProcessPageEdit::___execute', 'ProcessPageEdit::getPage',
+	);
+
+	/** @var array page id => [full paths], videos to remove once the page is saved */
+	protected $unlinkQueue = array();
+
+	public static function getModuleInfo() {
+		return array(
+			'title' => 'Media Files',
+			'summary' => 'Lets image fields hold videos: each video is a poster image plus the video file.',
+			'version' => '1.0.0',
+			'author' => 'Konkat',
+			'icon' => 'file-video-o',
+			'autoload' => true,   // delete hooks must also run for API changes outside the admin
+			'singular' => true,
+			'requires' => 'ProcessWire>=3.0.154',   // Pagefile::replaceFile()
+		);
+	}
+
+	public function init() {
+		$this->addHookBefore('ProcessPageEdit::execute', $this, 'hookEndpoint');
+		$this->addHookAfter('InputfieldImage::renderReadyHook', $this, 'hookRenderReady');
+		$this->addHookAfter('InputfieldImage::renderItem', $this, 'hookRenderItem');
+		$this->addHookAfter('InputfieldImage::renderList', $this, 'hookRenderList');
+		$this->addHookAfter('Pagefiles::delete', $this, 'hookDelete');
+		$this->addHookAfter('InputfieldFile::processInputDeleteFile', $this, 'hookDeleteNotice');
+		$this->addHookBefore('InputfieldFile::processInput', $this, 'hookProcessInput');
+		$this->addHookAfter('InputfieldFile::processInput', $this, 'hookProcessedInput');
+		$this->addHookBefore('InputfieldFile::processInputAddFile', $this, 'hookAddFile');
+		$this->addHookBefore('InputfieldFile::fileAdded', $this, 'hookFileAdded');
+		$this->addHookBefore('InputfieldFile::processInputFile', $this, 'hookRename');
+		$this->addHookAfter('InputfieldFile::processInputFile', $this, 'hookReplaced');
+		$this->addHookBefore('Pages::saveReady', $this, 'hookSaveReady');
+		$this->addHookAfter('Pages::saved', $this, 'hookSaved');
+		$this->addHookAfter('Pages::savedField', $this, 'hookSaved');
+	}
+
+	/* ------------------------------------------------------------------------
+	 * Helpers
+	 * --------------------------------------------------------------------- */
+
+	/**
+	 * Video extensions allowed by an image field or inputfield (intersection with what this module supports)
+	 *
+	 * @param Field|Inputfield $field
+	 * @return string[]
+	 */
+	public function videoExts($field) {
+		$exts = preg_split('/[\s,]+/', strtolower(trim((string) $field->get('extensions'))));
+		return array_values(array_intersect(array_keys($this->videoTypes), $exts));
+	}
+
+	/**
+	 * Basename of the video linked to a poster, or '' if the image is not a video poster
+	 *
+	 * Uses filedata('video'). Falls back to the 0.9.x naming convention (exact "<name>_video-poster.<ext>"
+	 * next to "<name>.<videoext>") for posters that were never saved with filedata.
+	 *
+	 * @param Pagefile $pagefile
+	 * @param bool $legacy Allow the naming fallback
+	 * @return string
+	 */
+	public function getVideo(Pagefile $pagefile, $legacy = true) {
+		$path = $pagefile->pagefiles->path();
+		$video = (string) $pagefile->filedata('video');
+		if($video === '') $video = (string) $pagefile->filedata('videoFilename');   // 0.9.x key
+		if($video !== '') return is_file($path . $video) ? $video : '';
+		if(!$legacy) return '';
+		if(!preg_match('/^(.+)' . self::posterMarker . '\.(jpe?g|png|webp)$/', $pagefile->basename(), $m)) return '';
+		foreach(array_keys($this->videoTypes) as $ext) {
+			if(is_file($path . "$m[1].$ext")) return "$m[1].$ext";
+		}
+		return '';
+	}
+
+	/**
+	 * Store the link from a poster to its video
+	 *
+	 * @param Pagefile $pagefile
+	 * @param string $video Video basename in the same directory
+	 */
+	protected function setVideo(Pagefile $pagefile, $video) {
+		$file = $pagefile->pagefiles->path() . $video;
+		$size = is_file($file) ? filesize($file) : 0;
+		$pagefile->filedata('video', $video);
+		$pagefile->filedata('videoFilename', $video);
+		$pagefile->filedata('videoBasename', pathinfo($video, PATHINFO_FILENAME));
+		$pagefile->filedata('videoExt', strtolower(pathinfo($video, PATHINFO_EXTENSION)));
+		$pagefile->filedata('videoFilesize', $size);
+		$pagefile->filedata('videoFilesizeStr', $size ? wireBytesStr($size) : '');
+	}
+
+	/**
+	 * Core methods this module needs that are missing (renamed or removed in a ProcessWire update)
+	 *
+	 * @return string[] Empty if all are there
+	 */
+	public function coreChanges() {
+		static $missing = null;
+		if($missing !== null) return $missing;
+		$missing = array();
+		foreach($this->coreMethods as $method) {
+			list($class, $name) = explode('::', $method);
+			if(!method_exists(__NAMESPACE__ . "\\$class", $name)) $missing[] = $class . '::' . ltrim($name, '_');
+		}
+		return $missing;
+	}
+
+	/** Make sure a video-enabled inputfield accepts jpg (posters are always jpg) */
+	protected function allowPosterJpg(Inputfield $inputfield) {
+		$exts = preg_split('/[\s,]+/', strtolower(trim((string) $inputfield->get('extensions'))));
+		if(in_array('jpg', $exts)) return;
+		$inputfield->set('extensions', trim($inputfield->get('extensions') . ' jpg'));
+		$inputfield->setQuietly('mfPosterJpgOnly', true);   // jpg is only allowed for posters on this field
+	}
+
+	/** Remember a video written by this module, so an unreferenced one can be cleaned up later */
+	protected function trackUpload(Page $page, $video) {
+		$cache = $this->wire()->cache;
+		$all = (array) $cache->get(self::cacheName);
+		$all[$page->id][$video] = time();
+		$cache->save(self::cacheName, $all, WireCache::expireNever);
+	}
+
+	/**
+	 * Remove videos this module wrote for a page that no poster on the page references any more
+	 * (e.g. the poster was an unsaved upload that core discarded). Never touches other files.
+	 */
+	protected function cleanupOrphans(Page $page) {
+		static $done = array();
+		if(isset($done[$page->id])) return;
+		$done[$page->id] = true;
+		$cache = $this->wire()->cache;
+		$all = (array) $cache->get(self::cacheName);
+		if(empty($all[$page->id])) return;
+		$used = array();
+		foreach($page->template->fieldgroup as $field) {
+			if(!$field->type instanceof FieldtypeImage || !$this->videoExts($field)) continue;
+			foreach($page->getUnformatted($field->name) as $pf) {
+				$video = $this->getVideo($pf);
+				if($video !== '') $used[$video] = true;
+			}
+		}
+		$path = $page->filesManager()->path();
+		foreach($all[$page->id] as $video => $time) {
+			if(isset($used[$video])) continue;
+			if(time() - (int) $time < self::orphanGrace) continue;
+			if(is_file($path . $video)) $this->wire()->files->unlink($path . $video);
+			unset($all[$page->id][$video]);
+		}
+		if(empty($all[$page->id])) unset($all[$page->id]);
+		$cache->save(self::cacheName, $all, WireCache::expireNever);
+	}
+
+	/* ------------------------------------------------------------------------
+	 * Public API
+	 * --------------------------------------------------------------------- */
+
+	/**
+	 * Add a video to an image field from code (imports, migrations)
+	 *
+	 * Copies the video next to the field's files under a free, sanitized name, adds the poster
+	 * and links them. Save the page afterwards. Code that calls this needs the module: keep it out
+	 * of templates that only show content (those should only read filedata('video')).
+	 *
+	 * ~~~~~
+	 * $page->of(false);
+	 * $poster = $modules->get('MediaFiles')->addVideo($page->gallery, '/path/to/example.mp4', '/path/to/frame.jpg');
+	 * $poster->description = 'A short description';
+	 * $page->save('gallery');
+	 * ~~~~~
+	 *
+	 * @param Pageimages $images Image field value (output formatting off)
+	 * @param string $videoFile Path to a video file the field accepts (copied, not moved)
+	 * @param string $posterFile Path to a jpg or png used as poster (copied, not moved)
+	 * @return Pageimage The poster, e.g. to set its description or custom fields
+	 * @throws WireException
+	 */
+	public function addVideo(Pageimages $images, $videoFile, $posterFile) {
+		$field = $images->getField();
+		$ext = strtolower(pathinfo($videoFile, PATHINFO_EXTENSION));
+		if(!$field || !in_array($ext, $this->videoExts($field))) throw new WireException(sprintf($this->_('The field does not accept %s videos.'), $ext));
+		if(!is_file($videoFile)) throw new WireException(sprintf($this->_('Video not found: %s'), $videoFile));
+		$posterTypes = array(IMAGETYPE_JPEG => 'jpg', IMAGETYPE_PNG => 'png');
+		$info = is_file($posterFile) ? @getimagesize($posterFile) : false;
+		if(!$info || !isset($posterTypes[$info[2]])) throw new WireException(sprintf($this->_('Poster is not a jpg or png: %s'), $posterFile));
+		$files = $this->wire()->files;
+		$dir = $images->path();
+		$base = pathinfo($images->cleanBasename(basename($videoFile), false, false, true), PATHINFO_FILENAME);
+		$video = "$base.$ext";
+		for($n = 1; is_file($dir . $video); $n++) $video = "$base-$n.$ext";
+		if(!$files->copy($videoFile, $dir . $video)) throw new WireException(sprintf($this->_('Could not copy %s'), $videoFile));
+		$posterCopy = $files->tempDir('MediaFiles') . pathinfo($video, PATHINFO_FILENAME) . self::posterMarker . '.' . $posterTypes[$info[2]];
+		$files->copy($posterFile, $posterCopy);
+		$images->add($posterCopy);
+		$poster = $images->last();
+		$this->setVideo($poster, $video);
+		return $poster;
+	}
+
+	/* ------------------------------------------------------------------------
+	 * Admin rendering
+	 * --------------------------------------------------------------------- */
+
+	/** Mark video-enabled image inputfields and load the admin assets (also for AJAX-loaded repeater items) */
+	public function hookRenderReady(HookEvent $event) {
+		/** @var InputfieldImage $inputfield */
+		$inputfield = $event->object;
+		$exts = $this->videoExts($inputfield);
+		if(!$exts) return;
+		$changes = $this->coreChanges();
+		if($changes) {
+			// leave the field to core: images work as usual, video uploads fail with core's "Invalid image"
+			static $warned = false;
+			if(!$warned) $this->warning(sprintf($this->_('Video uploads and editing are off, because this ProcessWire version changed something the module needs (%s). Images work as usual, and videos on the website are not affected. Please update the Media Files module.'), implode(', ', $changes)));
+			$warned = true;
+			return;
+		}
+		$this->allowPosterJpg($inputfield);
+		if($inputfield->get('mfPosterJpgOnly')) $inputfield->wrapAttr('data-mf-jpg-posters-only', '1');
+		$inputfield->addClass('InputfieldHasMediaFiles', 'wrapClass');
+		$inputfield->wrapAttr('data-mf-exts', implode(' ', $exts));
+		$inputfield->wrapAttr('data-mf-max', $this->maxVideoBytes($inputfield->hasField));
+		$dims = array();   // poster limits for the browser: min width, min height, max width, max height, max megapixels
+		foreach(array('minWidth', 'minHeight', 'maxWidth', 'maxHeight', 'maxSize') as $key) $dims[] = (float) $inputfield->get($key);
+		$inputfield->wrapAttr('data-mf-dims', implode(' ', $dims));
+		static $loaded = false;
+		if(!$loaded) {
+			$loaded = true;
+			$this->wire()->modules->loadModuleFileAssets($this);
+			$theme = (array) $inputfield->get('themeSettings');   // the admin theme's classes for image buttons (Crop, Focus)
+			$this->wire()->config->js('MediaFiles', array(
+				'buttonClass' => isset($theme['buttonClass']) ? $theme['buttonClass'] : '',
+				'buttonText' => isset($theme['buttonText']) ? $theme['buttonText'] : '{out}',
+				'labels' => array(
+					'setFrame' => $this->_('Set current frame as poster'),
+					'tooLarge' => $this->_('The video is larger than the server allows (%s).'),
+					'failed' => $this->_('The video could not be uploaded:'),
+					'leave' => $this->_('A video is still uploading. Leave anyway?'),
+					'broken' => $this->_('Video uploads are off for this field: the image field did not work the way Media Files expects. Images work as usual, and videos on the website are not affected.'),
+					'off' => $this->_('Not uploaded: video uploads are off for this field.'),
+					'serverError' => $this->_('The server could not process the request (%s).'),
+					'networkError' => $this->_('The connection to the server failed.'),
+					'noFrame' => $this->_('No frame could be taken from the video in this browser.'),
+					'unlinked' => $this->_('The video was not uploaded. If a grey image was added for it, remove it before saving.'),
+				),
+			));
+		}
+		$page = $inputfield->hasPage;
+		if($page instanceof Page && $page->id) $this->cleanupOrphans($page);
+	}
+
+	/**
+	 * Add the video marker to poster items in the image grid
+	 *
+	 * When a file is dropped onto an open item to replace it, core renders the new file with all filedata
+	 * of the replaced one (custom fields), including its video link: the new file keeps no video of its own.
+	 */
+	public function hookRenderItem(HookEvent $event) {
+		$pagefile = $event->arguments(0);
+		if(!$pagefile instanceof Pagefile) return;
+		if(isset($_SERVER['HTTP_X_REPLACENAME']) && $pagefile->isTemp() && $this->videoExts($event->object)) {
+			foreach($this->videoKeys as $key) $pagefile->filedata(false, $key);
+		}
+		$video = $this->getVideo($pagefile);
+		if($video === '') return;
+		$sanitizer = $this->wire()->sanitizer;
+		$event->return .= '<span class="mfVideo" hidden data-video="' . $sanitizer->entities($video) . '" data-url="' .
+			$sanitizer->entities($pagefile->pagefiles->url() . $video) . '" data-poster="' . $sanitizer->entities($pagefile->basename()) . '"></span>';
+	}
+
+	/** The edit panel's "drop in new image file to replace": the field also holds videos, so say "file" */
+	public function hookRenderList(HookEvent $event) {
+		/** @var InputfieldImage $inputfield */
+		$inputfield = $event->object;
+		if(!$this->videoExts($inputfield) || $this->coreChanges()) return;
+		$sanitizer = $this->wire()->sanitizer;
+		$core = $sanitizer->entities1($inputfield->_('drop in new image file to replace'));   // core's text, in its translation
+		$event->return = str_replace($core, $sanitizer->entities1($this->_('drop in new file to replace')), (string) $event->return);
+	}
+
+	/* ------------------------------------------------------------------------
+	 * Upload endpoints (AJAX, posted to the page editor URL of the page that owns the field)
+	 * --------------------------------------------------------------------- */
+
+	/**
+	 * ?mediafiles=video  raw video body, headers X-FILENAME, X-MF-FIELD, X-MF-POSTER
+	 * ?mediafiles=poster multipart: mf_field, mf_poster, file
+	 * Both need the CSRF token (header or post). ProcessPageEdit has already checked that the page is editable.
+	 */
+	public function hookEndpoint(HookEvent $event) {
+		$action = $this->wire()->input->get('mediafiles');
+		if($action !== 'video' && $action !== 'poster') return;
+		$event->replace = true;
+		$event->return = '';
+		try {
+			if(!$this->wire()->session->CSRF->hasValidToken()) throw new WireException($this->_('Invalid request (CSRF), please reload the page.'));
+			/** @var ProcessPageEdit $process */
+			$process = $event->object;
+			$page = $process->getPage();
+			$isVideo = $action === 'video';
+			$fieldName = $isVideo ? (isset($_SERVER['HTTP_X_MF_FIELD']) ? $_SERVER['HTTP_X_MF_FIELD'] : '') : $this->wire()->input->post('mf_field');
+			$posterName = $isVideo ? (isset($_SERVER['HTTP_X_MF_POSTER']) ? rawurldecode($_SERVER['HTTP_X_MF_POSTER']) : '') : $this->wire()->input->post('mf_poster');
+			list($field, $poster) = $this->getPoster($page, (string) $fieldName, (string) $posterName);
+			$result = $isVideo ? $this->saveVideo($page, $field, $poster) : $this->savePosterFrame($page, $field, $poster);
+		} catch(\Exception $e) {
+			$result = array('error' => $e->getMessage());
+		}
+		header('Content-Type: application/json');
+		echo json_encode($result);
+	}
+
+	/**
+	 * Resolve and check the field and poster an endpoint request refers to
+	 *
+	 * @return array [Field, Pageimage]
+	 * @throws WireException
+	 */
+	protected function getPoster(Page $page, $fieldName, $posterName) {
+		$fieldName = preg_replace('/_repeater\d+$/', '', rtrim($fieldName, '[]'));   // repeater items post their own page id
+		$fieldName = $this->wire()->sanitizer->fieldName($fieldName);
+		$field = $fieldName ? $page->template->fieldgroup->getField($fieldName, true) : null;
+		if(!$field || !$field->type instanceof FieldtypeImage || !$this->videoExts($field)) throw new WireException($this->_('This field does not accept videos.'));
+		if(!$page->editable($field->name)) throw new WireException($this->_('You may not edit this field.'));
+		$poster = $page->getUnformatted($field->name)->get(basename($posterName));
+		if(!$poster instanceof Pageimage) throw new WireException($this->_('Poster image not found, please save the page and try again.'));
+		return array($field, $poster);
+	}
+
+	/** Stream the uploaded video next to the poster and link it */
+	protected function saveVideo(Page $page, Field $field, Pageimage $poster) {
+		if($this->getVideo($poster, false) !== '') throw new WireException($this->_('This poster already has a video.'));
+		$length = isset($_SERVER['CONTENT_LENGTH']) ? (int) $_SERVER['CONTENT_LENGTH'] : 0;
+		$max = $this->maxVideoBytes($field);
+		if($max && $length > $max) throw new WireException(sprintf($this->_('The video is larger than the server allows (%s).'), wireBytesStr($max)));
+		$ul = new WireUpload('mf_video');
+		$this->wire($ul);
+		$ul->setAllowAjax(true);
+		$ul->setValidExtensions($this->videoExts($field));
+		$ul->setDestinationPath($poster->pagefiles->path());
+		$ul->setOverwrite(false);
+		$ul->setLowercase(true);
+		if($max) $ul->setMaxFileSize($max);
+		$saved = $ul->execute();
+		if(!count($saved)) {
+			$errors = $ul->getErrors(true);
+			throw new WireException($errors ? implode(' ', $errors) : $this->_('No video received.'));
+		}
+		$video = basename(reset($saved));
+		$this->trackUpload($page, $video);
+		$this->setVideo($poster, $video);
+		$page->trackChange($field->name);
+		$page->save($field->name, array('quiet' => true));
+		return array('video' => $video, 'url' => $poster->pagefiles->url() . $video);
+	}
+
+	/** Replace the poster image with a frame captured in the browser */
+	protected function savePosterFrame(Page $page, Field $field, Pageimage $poster) {
+		// a linked poster, or a new placeholder (not always temp: core skips that in overwrite mode)
+		if($this->getVideo($poster) === '' && strpos($poster->basename(), self::posterMarker) === false) {
+			throw new WireException($this->_('This image is not a video poster.'));
+		}
+		if(empty($_FILES['file']['tmp_name']) || !empty($_FILES['file']['error']) || !is_uploaded_file($_FILES['file']['tmp_name'])) {
+			throw new WireException($this->_('No image received.'));
+		}
+		$tmp = $_FILES['file']['tmp_name'];
+		$types = array('jpg' => IMAGETYPE_JPEG, 'jpeg' => IMAGETYPE_JPEG, 'png' => IMAGETYPE_PNG, 'webp' => defined('IMAGETYPE_WEBP') ? IMAGETYPE_WEBP : 18);
+		$info = @getimagesize($tmp);
+		$ext = strtolower($poster->ext());
+		if(!$info || !isset($types[$ext]) || $info[2] !== $types[$ext]) throw new WireException($this->_('The frame is not a valid image.'));
+		$poster->removeVariations();
+		$file = $poster->pagefiles->path() . '.mf-' . $poster->basename();
+		if(!move_uploaded_file($tmp, $file) || !$poster->replaceFile($file)) {
+			if(is_file($file)) $this->wire()->files->unlink($file);
+			throw new WireException($this->_('The poster could not be replaced.'));
+		}
+		$this->wire()->files->chmod($poster->filename());
+		$page->trackChange($field->name);
+		$page->save($field->name, array('quiet' => true));
+		return array('url' => $poster->url());
+	}
+
+	/** Bytes from an ini-style size ("64M", "2g", 1048576); 0 = none */
+	protected function toBytes($v) {
+		$v = trim((string) $v);
+		if($v === '' || !ctype_digit($v[0])) return 0;
+		$n = (int) $v;
+		switch(strtolower(substr($v, -1))) {
+			case 'g': $n *= 1024;
+			case 'm': $n *= 1024;
+			case 'k': $n *= 1024;
+		}
+		return $n;
+	}
+
+	/**
+	 * Largest video the server accepts for a field: post_max_size, or the field's own max file size if lower.
+	 * (Core's automatic limit is upload_max_filesize, which does not apply to these raw-body uploads.)
+	 *
+	 * @param Field|null $field
+	 * @return int 0 = unlimited
+	 */
+	protected function maxVideoBytes($field = null) {
+		$sizes = array_filter(array($this->toBytes(ini_get('post_max_size')), $field ? $this->toBytes($field->get('maxFilesize')) : 0));
+		return $sizes ? min($sizes) : 0;
+	}
+
+	/* ------------------------------------------------------------------------
+	 * Keeping videos in sync with their posters
+	 * --------------------------------------------------------------------- */
+
+	/** A poster was deleted (editor, API, single-file replacement): remove its video once the page is saved */
+	public function hookDelete(HookEvent $event) {
+		$pagefile = $event->arguments(0);
+		/** @var Pagefiles $pagefiles */
+		$pagefiles = $event->object;
+		if(is_string($pagefile)) $pagefile = $pagefiles->get($pagefile);
+		if(!$pagefile instanceof Pagefile || !$pagefiles->page) return;
+		$video = $this->getVideo($pagefile);
+		if($video !== '') $this->unlinkQueue[$pagefiles->page->id][] = $pagefiles->path() . $video;
+	}
+
+	/** Store the link for posters from 0.9.x that only have the naming convention */
+	public function hookSaveReady(HookEvent $event) {
+		/** @var Page $page */
+		$page = $event->arguments(0);
+		if(!$page->id || $page->isNew()) return;   // new pages have no 0.9.x posters, and their files can't be accessed yet
+		foreach($page->template->fieldgroup as $field) {
+			if(!$field->type instanceof FieldtypeImage || !$this->videoExts($field)) continue;
+			if(!$page->isChanged($field->name)) continue;
+			foreach($page->getUnformatted($field->name) as $pf) {
+				if($this->getVideo($pf, false) !== '') continue;
+				$video = $this->getVideo($pf);
+				if($video !== '') $this->setVideo($pf, $video);
+			}
+		}
+	}
+
+	public function hookSaved(HookEvent $event) {
+		$page = $event->arguments(0);
+		if(empty($this->unlinkQueue[$page->id])) return;
+		foreach($this->unlinkQueue[$page->id] as $file) {
+			if(is_file($file)) $this->wire()->files->unlink($file);
+		}
+		unset($this->unlinkQueue[$page->id]);
+	}
+
+	/** Editor deleted a video item: name the video file too, like core does for each deleted file */
+	public function hookDeleteNotice(HookEvent $event) {
+		$pagefile = $event->arguments(0);
+		if(!$pagefile instanceof Pageimage) return;
+		$video = $this->getVideo($pagefile);
+		if($video === '') return;
+		$label = $this->wire()->config->debug ? $pagefile->pagefiles->url() . $video : $video;   // same as core
+		$event->object->message($this->_('Deleted file:') . " $label");
+	}
+
+	/** Saving or uploading: a video-enabled field must accept the jpg posters */
+	public function hookProcessInput(HookEvent $event) {
+		$inputfield = $event->object;
+		if(!$inputfield instanceof InputfieldImage || !$this->videoExts($inputfield)) return;
+		$this->allowPosterJpg($inputfield);
+		// remember the videos, to catch posters core removes without Pagefiles::delete() (single-file fields)
+		$videos = array();   // object hash => video file (not the poster's name: core may rename the poster meanwhile)
+		foreach($inputfield->val() as $pf) {
+			$video = $this->getVideo($pf);
+			if($video !== '') $videos[spl_object_hash($pf)] = $pf->pagefiles->path() . $video;
+		}
+		$inputfield->setQuietly('mfVideos', $videos);
+	}
+
+	/** Posters that are no longer in the field: remove their videos once the page is saved */
+	public function hookProcessedInput(HookEvent $event) {
+		$inputfield = $event->object;
+		$videos = $inputfield->get('mfVideos');
+		$page = $inputfield->get('hasPage');
+		if(empty($videos) || !$page instanceof Page) return;
+		$present = array();
+		foreach($inputfield->val() as $pf) $present[spl_object_hash($pf)] = true;
+		foreach($videos as $key => $file) {
+			if(!isset($present[$key])) $this->unlinkQueue[$page->id][] = $file;
+		}
+	}
+
+	/** On fields that only accept jpg because of posters, refuse jpg files that are not posters */
+	public function hookAddFile(HookEvent $event) {
+		$inputfield = $event->object;
+		$filename = (string) $event->arguments(0);
+		if(!$inputfield->get('mfPosterJpgOnly') || strtolower(pathinfo($filename, PATHINFO_EXTENSION)) !== 'jpg') return;
+		if(preg_match('/' . self::posterMarker . '(-\d+)?\.jpg$/', $filename)) return;
+		$file = $inputfield->val()->path() . basename($filename);
+		if(is_file($file)) $this->wire()->files->unlink($file);
+		$inputfield->error(sprintf($this->_('%s - this field accepts jpg only as video poster.'), $filename));
+		$event->replace = true;
+		$event->return = null;
+	}
+
+	/**
+	 * A newly added file never has a video yet. Core copies all filedata from the file it replaces
+	 * (single-file fields, overwrite mode), so drop the video link it may have copied.
+	 */
+	public function hookFileAdded(HookEvent $event) {
+		$inputfield = $event->object;
+		$item = $event->arguments(0);
+		if(!$inputfield instanceof InputfieldImage || !$item instanceof Pageimage || !$this->videoExts($inputfield)) return;
+		foreach($this->videoKeys as $key) $item->filedata(false, $key);
+	}
+
+	/**
+	 * Renaming a video item: core's rename input holds the video's name (the editor shows it).
+	 * Rename the video file and its link, and let core rename the poster to "<video>_video-poster-<code>",
+	 * a fresh name that also keeps browsers from showing a cached poster after a frame change.
+	 */
+	public function hookRename(HookEvent $event) {
+		/** @var WireInputData $input */
+		$input = $event->arguments(0);
+		$pagefile = $event->arguments(1);
+		if(!$pagefile instanceof Pageimage) return;
+		$video = $this->getVideo($pagefile, false);
+		if($video === '') return;
+		$key = 'rename_' . $event->object->name . '_' . $pagefile->hash;
+		$name = trim((string) $input->$key);
+		if($name === '') return;
+		$path = $pagefile->pagefiles->path();
+		$ext = pathinfo($video, PATHINFO_EXTENSION);
+		$base = pathinfo($pagefile->pagefiles->cleanBasename("$name.$ext", false, false, true), PATHINFO_FILENAME);
+		if($base !== '' && "$base.$ext" !== $video) {
+			$new = "$base.$ext";
+			for($n = 1; is_file($path . $new); $n++) $new = "$base-$n.$ext";
+			if($this->wire()->files->rename($path . $video, $path . $new)) {
+				$this->setVideo($pagefile, $new);
+				$video = $new;
+			}
+		}
+		$input->set($key, pathinfo($video, PATHINFO_FILENAME) . self::posterMarker . '-' . base_convert((string) time(), 10, 36));
+	}
+
+	/**
+	 * A video dropped onto an open item replaces it: on save, core renames the new file to the replaced file's name.
+	 * A poster keeps its own name ("<video>_video-poster"), so browsers don't show the replaced item's cached image.
+	 */
+	public function hookReplaced(HookEvent $event) {
+		$pagefile = $event->arguments(1);
+		// only core's replace queues a rename here (Pagefiles::rename); the hash can't be used, a rename may have changed it
+		if(!$pagefile instanceof Pageimage || !$pagefile->get('_rename') || $this->getVideo($pagefile, false) === '') return;
+		$pagefile->set('_rename', '');   // Pagefiles::save() skips queued renames without a name
+	}
+
+	/* ------------------------------------------------------------------------
+	 * Uninstall
+	 * --------------------------------------------------------------------- */
+
+	public function ___uninstall() {
+		$names = array();
+		foreach($this->wire()->fields as $field) {
+			if($field->type instanceof FieldtypeImage && $this->videoExts($field)) $names[] = $field->name;
+		}
+		if($names) {
+			$this->warning(sprintf(
+				$this->_('These image fields still allow video extensions: %s. Without MediaFiles, uploading a video there will fail with "Invalid image". Existing videos keep showing their poster image.'),
+				implode(', ', $names)
+			));
+		}
+		$this->wire()->cache->delete(self::cacheName);
+	}
+}

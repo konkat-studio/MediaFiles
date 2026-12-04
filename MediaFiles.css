@@ -1,0 +1,25 @@
+/* MediaFiles: video items in image fields (look and feel as in 0.9.x) */
+
+.mfPlayIcon { color: var(--pw-blocks-background, #fff); opacity: 1; padding: 4px 9px; text-shadow: 0 1px 3px rgba(0, 0, 0, .5); }
+
+/* same as the Uikit classes in the markup, for admin themes without Uikit */
+.mfPlayIcon { position: absolute; right: 0; bottom: 0; }
+.mfVideoPlayer { width: 100%; }
+.mfVideoBtnsWrap { margin-bottom: 20px; }
+
+/* edit panel (grid view) for a video: player instead of the image, no image-only info and tools */
+.InputfieldImageEdit.mfVideoPanel img.InputfieldImageEdit__image,
+.InputfieldImageEdit.mfVideoPanel .InputfieldImageEdit__info,
+.InputfieldImageEdit.mfVideoPanel .InputfieldImageEdit__errors,
+.InputfieldImageEdit.mfVideoPanel .InputfieldImageEdit__buttons { display: none !important; }
+.InputfieldImageEdit:not(.mfVideoPanel) .video-info-element { display: none !important; }
+.gridImageUploading .mfVideoBtnsWrap { visibility: hidden !important; }
+/* a file dragged over the player replaces the video: dimmed like core's image */
+.InputfieldImageEdit__replace .mfPanelPlayer { opacity: .5; }
+
+/* list view (edit-all mode): video player instead of the poster thumbnail */
+.InputfieldHasMediaFiles.InputfieldImageEditAll .mfVideoItem .InputfieldImageEdit__buttons,
+.InputfieldHasMediaFiles.InputfieldImageEditAll .mfVideoItem .InputfieldImageEdit__info { display: none !important; }
+.InputfieldHasMediaFiles.InputfieldImageEditAll .mfVideoItem .gridImage__overflow img { display: none !important; }
+.InputfieldHasMediaFiles.InputfieldImageEditAll .mfVideoItem .gridImage__overflow .mfVideoPlayerWrap { display: block !important; }
+.InputfieldHasMediaFiles.InputfieldImageEditAll .mfVideoItem .mfPlayIcon { display: none !important; }
