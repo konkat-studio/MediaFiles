@@ -1,50 +1,55 @@
 # MediaFiles
 
-Lets ProcessWire image fields hold videos, next to images and in any order. There's no new field type: add a video extension (`mp4`, `webm` or `ogv`) to the valid file extensions of any image field, new or existing.
+Videos in ProcessWire image fields, next to images and in any order. No new field type: each video is stored as a poster image, with the video file next to it.
 
-Each video is stored as a normal **poster image** in the field, plus the **video file** next to it in the page's files directory. The poster is taken from the video's first frame, and editors can replace it with any other frame.
+## Quick start
 
-If you uninstall the module, nothing on the website breaks: posters stay normal images, and video files stay on disk.
+1. **Install:** copy the `MediaFiles` folder to `site/modules/`, go to **Modules → Refresh** and install **Media Files** (ProcessWire 3.0.154 or newer).
+2. **Enable videos:** add `mp4` to an image field's **Valid file extensions** (Details tab).
+3. **Show them:** in your template, a poster with a video has `filedata('video')`:
 
-## Install
+```php
+<?php foreach($page->gallery as $img):
+	if($video = $img->filedata('video')): ?>
+		<video controls playsinline poster="<?= $img->url ?>" src="<?= $img->pagefiles->url . rawurlencode($video) ?>"></video>
+	<?php else: ?>
+		<img src="<?= $img->url ?>" alt="<?= $sanitizer->entities($img->description) ?>">
+	<?php endif;
+endforeach; ?>
+```
 
-Requires ProcessWire 3.0.154 or newer (tested on 3.0.277).
+That's it. Editors add videos like images. The poster is taken from the video's first frame, and **Set current frame as poster** picks another one.
 
-1. Copy the `MediaFiles` folder to `site/modules/`.
-2. In the admin, go to **Modules → Refresh**, then install **Media Files**.
+---
 
-**Upgrading from 0.9.x:** replace the `MediaFiles` folder and go to **Modules → Refresh**. Existing videos keep working, and your template code doesn't need to change: 1.0 writes the same filedata keys (details in [API.md](API.md#upgrading-from-09x)).
+**Everything below is reference.** Read it when you need it:
 
-## Setup
+- [Video formats](#video-formats): which files play in every browser
+- [Field settings](#field-settings): webm and ogv, videos-only fields, image limits, video size
+- [Template examples](#template-examples) and [filedata keys](#filedata-keys)
+- [Troubleshooting](#troubleshooting)
+- [Upgrading from 0.9.x](#upgrading-from-09x) and [uninstall](#uninstall)
+- For developers (adding videos from code, hooks, server limits): [API.md](API.md)
 
-Add any of `mp4 webm ogv` to an image field's **Valid file extensions** (Details tab). That's all.
+## Video formats
 
-- Posters uploaded in the admin are always jpg. If the field doesn't list jpg (e.g. a videos-only field with just `mp4`), the module accepts jpg there for posters only.
-- The field's image settings apply to posters too: min/max dimensions and megapixels (frames are scaled to fit).
-- The largest video accepted is PHP's `post_max_size`, or the field's **Max file size** if that is lower. To accept larger videos, raise the server limits (see [API.md](API.md#video-size-limit)).
-
-### Video formats
-
-The module stores videos as uploaded. It doesn't convert or compress them, so the file has to play in your visitors' browsers.
+Videos are stored as uploaded, not converted or compressed, so the file has to play in your visitors' browsers.
 
 - **Use mp4 with H.264 video (and AAC audio).** It plays in every current browser.
 - **HEVC (H.265) plays only in some browsers**, mainly Safari. iPhones record HEVC by default ("High Efficiency"). In Chrome and Firefox, these videos may not play on the website, and the admin can't take a poster frame from them (the poster stays grey). Export them as H.264, or set the iPhone to **Settings → Camera → Formats → Most Compatible**.
 - **`.mov` files are not accepted.** Export or convert them to mp4.
 - Compress videos for the web before uploading (e.g. with HandBrake). Phone and camera files are often much larger than needed.
 
-## Editing
+## Field settings
 
-Videos behave like images. The differences:
+- **Extensions:** `mp4`, `webm` and `ogv` are supported.
+- **Videos-only fields:** posters uploaded in the admin are always jpg. If the field doesn't list jpg (e.g. just `mp4`), the module accepts jpg there for posters only.
+- **Image limits** (min/max dimensions, megapixels) apply to posters too. Frames are scaled to fit.
+- **Video size:** the largest video accepted is PHP's `post_max_size`, or the field's **Max file size** if that is lower. To accept larger videos, raise the server limits (see [API.md](API.md#video-size-limit)).
 
-- The edit panel and list view show a **video player** instead of the image.
-- **Set current frame as poster:** scrub to a frame and click the link in the right pane.
-- Deleting a video and saving the page also deletes the video file.
+## Template examples
 
-## Frontend
-
-Each poster is a normal `Pageimage`. If it belongs to a video, its `filedata('video')` holds the video's filename. The video file is in the same directory as the poster.
-
-**Why `$img->filedata('video')` and not `$img->video`?** `filedata()` is core ProcessWire: the values are saved with the image in the database. A shortcut like `$img->video` would need a property added by the module, which would disappear on uninstall. With `filedata()`, your template code keeps working even if the module is uninstalled.
+The template code uses core's `filedata()`, so it keeps working even if the module is uninstalled. Posters are normal `Pageimage`s: resize, crop and focus work as for any image. The video is served as uploaded.
 
 ### Multiple images field
 
@@ -87,8 +92,6 @@ if($img):
 endif; ?>
 ```
 
-The poster can be resized, cropped and given focus like any image (`$img->width(800)`, `$img->size(...)`). The video itself is served as uploaded.
-
 ### Filedata keys
 
 All keys are set on the poster image. On normal images they are empty (`null`).
@@ -109,7 +112,7 @@ Video path on disk: `$img->pagefiles->path . $img->filedata('video')`
 
 **The poster stays grey after uploading.** The browser couldn't read the video, usually an HEVC (H.265) video in Chrome or Firefox. The video is saved anyway. Open the page in Safari and use **Set current frame as poster**, or re-export the video as H.264 (see [Video formats](#video-formats)).
 
-**The video plays in the admin but not on the website.** Check the format first: HEVC plays mainly in Safari. Then check your template: the URL must be built from `filedata('video')` (see [Frontend](#frontend)), and the `type` attribute must match the file (`ogv` is `video/ogg`).
+**The video plays in the admin but not on the website.** Check the format first: HEVC plays mainly in Safari. Then check your template: the URL must be built from `filedata('video')`, and the `type` attribute must match the file (`ogv` is `video/ogg`).
 
 **"The video is larger than the server allows (…)"** The limit is PHP's `post_max_size`, or the field's **Max file size** if that is lower. Raise the server limits (see [API.md](API.md#video-size-limit)) or compress the video.
 
@@ -127,13 +130,13 @@ Video path on disk: `$img->pagefiles->path . $img->filedata('video')`
 
 **Video files left on disk.** Deleting a video item and saving the page deletes its video file. Videos uploaded but never linked to a saved poster (e.g. when the page wasn't saved) are removed automatically, 10 minutes or more after the upload, the next time the page is edited.
 
+## Upgrading from 0.9.x
+
+Replace the `MediaFiles` folder and go to **Modules → Refresh**. Existing videos keep working, and your template code doesn't need to change: 1.0 writes the same filedata keys (details in [API.md](API.md#upgrading-from-09x)).
+
 ## Uninstall
 
-Uninstalling lists the fields that still allow video extensions. Remove those extensions if editors should no longer upload videos (without the module, core rejects them as "Invalid image"). Existing videos keep working on the frontend.
-
-## More
-
-How the module works, adding videos from code, its hooks, server limits and upgrading from 0.9.x: see [API.md](API.md).
+Nothing on the website breaks: posters stay normal images, and video files stay on disk. Uninstalling lists the fields that still allow video extensions. Remove those extensions if editors should no longer upload videos (without the module, core rejects them as "Invalid image").
 
 ## License
 
