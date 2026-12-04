@@ -2,6 +2,8 @@
 
 Videos in ProcessWire image fields, next to images and in any order. No new field type: each video is stored as a poster image, with the video file next to it. The poster is created from the video's first frame, and editors can choose another frame later.
 
+The module adds only what videos need: a player in the edit panel and a way to choose the poster frame. Everything else is core's image field, working as it always does. Uninstalling breaks nothing: your website keeps showing the videos, and the admin is a plain image field again.
+
 ## Quick start
 
 1. **Install:** copy the `MediaFiles` folder to `site/modules/`, go to **Modules → Refresh** and install **Media Files** (ProcessWire 3.0.154 or newer).
