@@ -20,6 +20,8 @@ The module adds only what videos need: a player in the edit panel and a way to c
 endforeach; ?>
 ```
 
+**Why `$img->filedata('video')` and not `$img->video`?** `filedata()` is core ProcessWire. A `$img->video` property would come from the module and disappear when it is uninstalled, so your templates would break.
+
 That's it. Editors add videos like images, and pick another poster frame with **Set current frame as poster**.
 
 ---
@@ -33,7 +35,7 @@ That's it. Editors add videos like images, and pick another poster frame with **
 
 ## Template examples
 
-The template code uses core's `filedata()`, so it keeps working even if the module is uninstalled. Posters are normal `Pageimage`s: resize, crop and focus work as for any image. The video is served as uploaded.
+Posters are normal `Pageimage`s: resize, crop and focus work as for any image. The video is served as uploaded.
 
 ### Multiple images field
 
