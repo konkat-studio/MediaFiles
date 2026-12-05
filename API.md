@@ -167,7 +167,7 @@ A module setting can't go above `post_max_size`, because PHP discards larger req
 
 ## Upgrading
 
-**From 1.0.0:** 1.0.1 added `videoType`. `___upgrade()` writes it on the existing posters of every field that allows a video extension (a quiet save per page). Posters it misses get it the next time their field is saved.
+**From 1.0.0:** 1.0.1 added `videoType`. Existing posters get it the next time their field is saved.
 
 ### From 0.9.x
 

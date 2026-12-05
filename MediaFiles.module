@@ -579,35 +579,6 @@ class MediaFiles extends WireData implements Module {
 	 * Uninstall
 	 * --------------------------------------------------------------------- */
 
-	/**
-	 * 1.0.1 added the videoType key: write it on existing posters (they keep working without it, templates may rely on it)
-	 *
-	 * @param int|string $fromVersion
-	 * @param int|string $toVersion
-	 */
-	public function ___upgrade($fromVersion, $toVersion) {
-		if(version_compare($this->wire()->modules->formatVersion($fromVersion), '1.0.1', '>=')) return;
-		$pages = $this->wire()->pages;
-		$count = 0;
-		foreach($this->wire()->fields as $field) {
-			if(!$field->type instanceof FieldtypeImage || !$this->videoExts($field)) continue;
-			foreach($pages->findMany("$field->name.count>0, include=all, check_access=0") as $page) {
-				$page->of(false);
-				$changed = false;
-				foreach($page->get($field->name) as $pf) {
-					if($pf->filedata('videoType')) continue;
-					$video = $this->getVideo($pf, false);
-					if($video === '') continue;
-					$this->setVideo($pf, $video);
-					$changed = true;
-					$count++;
-				}
-				if($changed) $page->save($field->name, array('quiet' => true));
-			}
-		}
-		if($count) $this->message(sprintf($this->_n('Added the video type to %d video.', 'Added the video type to %d videos.', $count), $count));
-	}
-
 	public function ___uninstall() {
 		$names = array();
 		foreach($this->wire()->fields as $field) {
