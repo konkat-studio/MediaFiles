@@ -15,7 +15,7 @@ The module adds only what videos need: a player in the edit panel and a way to c
 	if($img->filedata('video')): ?>
 		<video poster="<?= $img->url ?>" src="<?= $img->pagefiles->url . $img->filedata('video') ?>" controls playsinline></video>
 	<?php else: ?>
-		<img src="<?= $img->url ?>" alt="<?= $sanitizer->entities($img->description) ?>">
+		<img src="<?= $img->url ?>" alt="<?= $img->description ?>">
 	<?php endif;
 endforeach; ?>
 ```
@@ -42,7 +42,7 @@ Posters are normal `Pageimage`s: resize, crop and focus work as for any image. T
 ```php
 <?php foreach($page->gallery as $img):
 	$video = $img->filedata('video');
-	$alt = $sanitizer->entities($img->description);
+	$alt = $img->description;
 	if($video): ?>
 		<video poster="<?= $img->width(1600)->url ?>"
 			width="<?= $img->width ?>" height="<?= $img->height ?>"
@@ -70,7 +70,7 @@ if($img):
 			<source src="<?= $img->pagefiles->url . $video ?>" type="<?= $img->filedata('videoType') ?>">
 		</video>
 	<?php else: ?>
-		<img src="<?= $img->url ?>" alt="<?= $sanitizer->entities($img->description) ?>">
+		<img src="<?= $img->url ?>" alt="<?= $img->description ?>">
 	<?php endif;
 endif; ?>
 ```
