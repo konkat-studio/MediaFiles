@@ -16,7 +16,7 @@ class MediaFiles extends WireData implements Module {
 	const orphanGrace = 600;                 // seconds before an unreferenced module upload may be removed
 
 	/** @var string[] filedata keys that link a poster to its video */
-	protected $videoKeys = array('video', 'videoFilename', 'videoBasename', 'videoExt', 'videoFilesize', 'videoFilesizeStr');
+	protected $videoKeys = array('video', 'videoFilename', 'videoBasename', 'videoExt', 'videoFilesize', 'videoFilesizeStr', 'videoType');
 
 	/** @var string[] Video types this module can handle */
 	protected $videoTypes = array('mp4' => 'video/mp4', 'webm' => 'video/webm', 'ogv' => 'video/ogg');
@@ -35,7 +35,7 @@ class MediaFiles extends WireData implements Module {
 		return array(
 			'title' => 'Media Files',
 			'summary' => 'Lets image fields hold videos: each video is a poster image plus the video file.',
-			'version' => '1.0.0',
+			'version' => '1.0.1',
 			'author' => 'Konkat',
 			'icon' => 'file-video-o',
 			'autoload' => true,   // delete hooks must also run for API changes outside the admin
@@ -112,7 +112,9 @@ class MediaFiles extends WireData implements Module {
 		$pagefile->filedata('video', $video);
 		$pagefile->filedata('videoFilename', $video);
 		$pagefile->filedata('videoBasename', pathinfo($video, PATHINFO_FILENAME));
-		$pagefile->filedata('videoExt', strtolower(pathinfo($video, PATHINFO_EXTENSION)));
+		$ext = strtolower(pathinfo($video, PATHINFO_EXTENSION));
+		$pagefile->filedata('videoExt', $ext);
+		$pagefile->filedata('videoType', isset($this->videoTypes[$ext]) ? $this->videoTypes[$ext] : '');
 		$pagefile->filedata('videoFilesize', $size);
 		$pagefile->filedata('videoFilesizeStr', $size ? wireBytesStr($size) : '');
 	}
@@ -447,7 +449,7 @@ class MediaFiles extends WireData implements Module {
 		if($video !== '') $this->unlinkQueue[$pagefiles->page->id][] = $pagefiles->path() . $video;
 	}
 
-	/** Store the link for posters from 0.9.x that only have the naming convention */
+	/** Store the link for posters from 0.9.x that only have the naming convention, and keys added since (videoType) */
 	public function hookSaveReady(HookEvent $event) {
 		/** @var Page $page */
 		$page = $event->arguments(0);
@@ -456,7 +458,7 @@ class MediaFiles extends WireData implements Module {
 			if(!$field->type instanceof FieldtypeImage || !$this->videoExts($field)) continue;
 			if(!$page->isChanged($field->name)) continue;
 			foreach($page->getUnformatted($field->name) as $pf) {
-				if($this->getVideo($pf, false) !== '') continue;
+				if($this->getVideo($pf, false) !== '' && $pf->filedata('videoType')) continue;
 				$video = $this->getVideo($pf);
 				if($video !== '') $this->setVideo($pf, $video);
 			}
@@ -576,6 +578,35 @@ class MediaFiles extends WireData implements Module {
 	/* ------------------------------------------------------------------------
 	 * Uninstall
 	 * --------------------------------------------------------------------- */
+
+	/**
+	 * 1.0.1 added the videoType key: write it on existing posters (they keep working without it, templates may rely on it)
+	 *
+	 * @param int|string $fromVersion
+	 * @param int|string $toVersion
+	 */
+	public function ___upgrade($fromVersion, $toVersion) {
+		if(version_compare($this->wire()->modules->formatVersion($fromVersion), '1.0.1', '>=')) return;
+		$pages = $this->wire()->pages;
+		$count = 0;
+		foreach($this->wire()->fields as $field) {
+			if(!$field->type instanceof FieldtypeImage || !$this->videoExts($field)) continue;
+			foreach($pages->findMany("$field->name.count>0, include=all, check_access=0") as $page) {
+				$page->of(false);
+				$changed = false;
+				foreach($page->get($field->name) as $pf) {
+					if($pf->filedata('videoType')) continue;
+					$video = $this->getVideo($pf, false);
+					if($video === '') continue;
+					$this->setVideo($pf, $video);
+					$changed = true;
+					$count++;
+				}
+				if($changed) $page->save($field->name, array('quiet' => true));
+			}
+		}
+		if($count) $this->message(sprintf($this->_n('Added the video type to %d video.', 'Added the video type to %d videos.', $count), $count));
+	}
 
 	public function ___uninstall() {
 		$names = array();

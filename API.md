@@ -11,7 +11,7 @@ A video is two files in the page's files directory (`$page->filesManager->path`)
 | Poster | `example_video-poster.jpg` | A normal `Pageimage` in the image field. Holds the description, custom fields, sort order and the link. |
 | Video | `example.mp4` | A plain file next to it. Not part of the field value. |
 
-The link is stored **only on the poster**, in `filedata()`. Filenames never pair poster and video, except for 0.9.x content (see [Upgrading](#upgrading-from-09x)).
+The link is stored **only on the poster**, in `filedata()`. Filenames never pair poster and video, except for 0.9.x content (see [Upgrading](#from-09x)).
 
 | Key | Type | Example |
 |---|---|---|
@@ -21,6 +21,7 @@ The link is stored **only on the poster**, in `filedata()`. Filenames never pair
 | `videoExt` | string | `"mp4"` (`mp4`, `webm` or `ogv`) |
 | `videoFilesize` | int | `1234567` |
 | `videoFilesizeStr` | string | `"1.2 MB"` |
+| `videoType` | string | `"video/mp4"` (`video/mp4`, `video/webm` or `video/ogg`) |
 
 All keys are written together on upload and rename. `video` and `videoFilename` are always equal. Size keys reflect the file at that moment. Posters from the admin are jpg, posters added with `addVideo()` can also be png. Their name ends in `_video-poster` plus, after a rename or frame change, `-<base36 time>`.
 
@@ -119,7 +120,7 @@ Posters uploaded in the admin are always jpg. If a video-enabled field doesn't l
 | `InputfieldFile::processInputFile` | after | Poster that replaced an item keeps its own name |
 | `InputfieldFile::processInputDeleteFile` | after | Delete notice |
 | `Pagefiles::delete` | after | Queues the video |
-| `Pages::saveReady` | before | Stores links for 0.9.x posters in changed fields (skips new pages) |
+| `Pages::saveReady` | before | In changed fields, stores links for 0.9.x posters and writes a missing `videoType` (skips new pages) |
 | `Pages::saved`, `Pages::savedField` | after | Deletes queued videos |
 
 Assets load in `renderReadyHook`, so repeater items loaded by AJAX work: core's `InputfieldRepeater::preloadInputfieldAssets()` renders every field in the repeater's field list on page load, in all loading modes. The JS listens at document level.
@@ -164,7 +165,11 @@ To accept larger videos, raise:
 
 A module setting can't go above `post_max_size`, because PHP discards larger requests before ProcessWire runs. Use the field's **Max file size** to set a lower limit per field.
 
-## Upgrading from 0.9.x
+## Upgrading
+
+**From 1.0.0:** 1.0.1 added `videoType`. `___upgrade()` writes it on the existing posters of every field that allows a video extension (a quiet save per page). Posters it misses get it the next time their field is saved.
+
+### From 0.9.x
 
 0.9.x wrote the same filedata keys, so existing videos keep working. Posters without filedata that are named exactly `<name>_video-poster.<jpg|jpeg|png|webp>`, next to `<name>.<videoext>`, are linked by name when shown, and the link is stored the next time that field is saved.
 

@@ -1,19 +1,19 @@
 # MediaFiles
 
-Videos in ProcessWire image fields, next to images and in any order. No new field type: each video is stored as a poster image, with the video file next to it. The poster is created from the video's first frame, and editors can choose another frame later.
+Videos in ProcessWire image fields, next to images and in any order. No new field type: each video is stored as a poster image, paired with the video file. The poster is created from the video's first frame, and editors can choose another frame later.
 
 The module adds only what videos need: a player in the edit panel and a way to choose the poster frame. Everything else is core's image field, working as it always does. Uninstalling breaks nothing: your website keeps showing the videos, and the admin is a plain image field again.
 
 ## Quick start
 
 1. **Install:** copy the `MediaFiles` folder to `site/modules/`, go to **Modules → Refresh** and install **Media Files** (ProcessWire 3.0.154 or newer).
-2. **Enable videos:** add `mp4` to an image field's **Valid file extensions** (Details tab).
+2. **Enable videos:** add `mp4` to an image field's **Valid file extensions**.
 3. **Show them:** in your template, a poster with a video has `filedata('video')`:
 
 ```php
 <?php foreach($page->gallery as $img):
 	if($img->filedata('video')): ?>
-		<video controls playsinline poster="<?= $img->url ?>" src="<?= $img->pagefiles->url . rawurlencode($img->filedata('video')) ?>"></video>
+		<video poster="<?= $img->url ?>" src="<?= $img->pagefiles->url . $img->filedata('video') ?>" controls playsinline></video>
 	<?php else: ?>
 		<img src="<?= $img->url ?>" alt="<?= $sanitizer->entities($img->description) ?>">
 	<?php endif;
@@ -22,7 +22,6 @@ endforeach; ?>
 
 That's it. Editors add videos like images, and pick another poster frame with **Set current frame as poster**.
 
-> [!NOTE]
 > **Why `$img->filedata('video')` and not `$img->video`?** `filedata()` is core ProcessWire. A `$img->video` property would come from the module and disappear when it is uninstalled, so your templates would break. `$img->pagefiles->url` is core too: the URL of the page's files folder, where the video is.
 
 ---
@@ -44,14 +43,12 @@ Posters are normal `Pageimage`s: resize, crop and focus work as for any image. T
 <?php foreach($page->gallery as $img):
 	$video = $img->filedata('video');
 	$alt = $sanitizer->entities($img->description);
-	if($video):
-		$url = $img->pagefiles->url . rawurlencode($video);
-		$type = str_replace('ogv', 'ogg', $img->filedata('videoExt')); ?>
-		<video controls playsinline preload="none"
-			poster="<?= $img->width(1600)->url ?>"
+	if($video): ?>
+		<video poster="<?= $img->width(1600)->url ?>"
 			width="<?= $img->width ?>" height="<?= $img->height ?>"
-			aria-label="<?= $alt ?>">
-			<source src="<?= $url ?>" type="video/<?= $type ?>">
+			aria-label="<?= $alt ?>"
+			preload="none" controls playsinline>
+			<source src="<?= $img->pagefiles->url . $video ?>" type="<?= $img->filedata('videoType') ?>">
 		</video>
 	<?php else: ?>
 		<img src="<?= $img->width(1600)->url ?>" alt="<?= $alt ?>"
@@ -68,10 +65,9 @@ A field with **Maximum files allowed = 1** returns one `Pageimage` (or `null` wh
 <?php $img = $page->hero;
 if($img):
 	$video = $img->filedata('video');
-	if($video):
-		$type = str_replace('ogv', 'ogg', $img->filedata('videoExt')); ?>
-		<video autoplay muted loop playsinline poster="<?= $img->url ?>">
-			<source src="<?= $img->pagefiles->url . rawurlencode($video) ?>" type="video/<?= $type ?>">
+	if($video): ?>
+		<video poster="<?= $img->url ?>" autoplay muted loop playsinline>
+			<source src="<?= $img->pagefiles->url . $video ?>" type="<?= $img->filedata('videoType') ?>">
 		</video>
 	<?php else: ?>
 		<img src="<?= $img->url ?>" alt="<?= $sanitizer->entities($img->description) ?>">
@@ -88,11 +84,12 @@ All keys are set on the poster image. On normal images they are empty (`null`).
 | `filedata('video')` | `"example.mp4"` | Video filename. Use this to tell videos from images. Same as `videoFilename`. |
 | `filedata('videoFilename')` | `"example.mp4"` | Video filename with extension. |
 | `filedata('videoBasename')` | `"example"` | Video filename without extension. |
-| `filedata('videoExt')` | `"mp4"` | Lowercase extension: `mp4`, `webm` or `ogv`. For the `type` attribute, `ogv` is `video/ogg`. |
+| `filedata('videoExt')` | `"mp4"` | Lowercase extension: `mp4`, `webm` or `ogv`. |
+| `filedata('videoType')` | `"video/mp4"` | MIME type, for the `type` attribute: `video/mp4`, `video/webm` or `video/ogg`. |
 | `filedata('videoFilesize')` | `1234567` | Size in bytes, when the video was uploaded or renamed. |
 | `filedata('videoFilesizeStr')` | `"1.2 MB"` | Same size, formatted for display (e.g. next to a download link). |
 
-Video URL: `$img->pagefiles->url . rawurlencode($img->filedata('video'))`
+Video URL: `$img->pagefiles->url . $img->filedata('video')`
 Video path on disk: `$img->pagefiles->path . $img->filedata('video')`
 
 ## Troubleshooting
@@ -101,7 +98,7 @@ Video path on disk: `$img->pagefiles->path . $img->filedata('video')`
 
 **"The video is larger than the server allows (…)"** The limit is PHP's `post_max_size`, or the field's **Max file size** if that is lower. To accept larger videos, raise the server limits (see [API.md](API.md#video-size-limit)).
 
-**The video plays in the admin but not on the website.** Videos are stored as uploaded, not converted. HEVC (H.265, the iPhone default) plays mainly in Safari: use mp4 with H.264. Also check that the `type` attribute matches the file (`ogv` is `video/ogg`).
+**The video plays in the admin but not on the website.** Videos are stored as uploaded, not converted. HEVC (H.265, the iPhone default) plays mainly in Safari: use mp4 with H.264. Also check that the `type` attribute comes from `filedata('videoType')`.
 
 **"Video uploads are off …" or "Video uploads and editing are off …"** A ProcessWire update changed something the module relies on. Images and the website keep working. Update the module, or report the message and your ProcessWire version.
 
